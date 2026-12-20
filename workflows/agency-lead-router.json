@@ -1,0 +1,489 @@
+{
+  "name": "Agency Lead Router (Zapier 8-Step Replacement)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Agency Lead Router\nReplaces an 8-step Zapier client-intake Zap with zero per-task fees.\n\n**Setup before activating:**\n1. Create a **Header Auth** credential in n8n (`X-Webhook-Secret` = `YOUR_WEBHOOK_SECRET`).\n2. Replace `YOUR_GOOGLE_SHEET_ID` and bind your Google Sheets OAuth2 credential.\n3. Replace `YOUR_CHAT_ID` / channel ID and bind your Slack credential.\n4. In Workflow Settings, set **Error Workflow** to `Global Error Alerter`.",
+        "height": 220,
+        "width": 440,
+        "color": 4
+      },
+      "id": "b1f0a1c0-0001-4000-8000-000000000001",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-260, -180]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "agency-lead-intake",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b1f0a1c0-0002-4000-8000-000000000002",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-240, 180],
+      "webhookId": "agency-lead-intake-webhook",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Header Auth (YOUR_WEBHOOK_SECRET)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-email-exists",
+              "leftValue": "={{ ($json.body?.email ?? $json.email ?? '').toString().trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-name-exists",
+              "leftValue": "={{ ($json.body?.name ?? $json.name ?? '').toString().trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-company-exists",
+              "leftValue": "={{ ($json.body?.company ?? $json.company ?? '').toString().trim() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1f0a1c0-0003-4000-8000-000000000003",
+      "name": "Validate Required Fields",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [0, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const DISPOSABLE_DOMAINS = new Set([\n  'mailinator.com',\n  'tempmail.com',\n  'guerrillamail.com',\n  '10minutemail.com',\n  'throwaway.email',\n  'yopmail.com',\n  'trashmail.com',\n  'sharklasers.com',\n]);\n\nconst EMAIL_RE = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/;\nconst seenEmails = new Set();\nconst results = [];\n\nfor (const item of $input.all()) {\n  const raw = item.json.body ?? item.json;\n\n  const email = String(raw.email ?? '').trim().toLowerCase();\n  const name = String(raw.name ?? '').trim();\n  const company = String(raw.company ?? '').trim();\n  const rawPhone = String(raw.phone ?? '').trim();\n  const rawWebsite = String(raw.website ?? '').trim().toLowerCase();\n  const budget = Number(String(raw.monthly_budget ?? raw.budget ?? 0).replace(/[^0-9.]/g, '')) || 0;\n  const companySize = Number(String(raw.company_size ?? 0).replace(/[^0-9]/g, '')) || 0;\n  const urgency = String(raw.urgency ?? '').trim().toLowerCase();\n  const source = String(raw.source ?? 'webhook').trim();\n\n  const emailDomain = email.includes('@') ? email.split('@')[1] : '';\n  const websiteDomain = rawWebsite\n    .replace(/^https?:\\/\\//, '')\n    .replace(/^www\\./, '')\n    .split('/')[0];\n  const domain = websiteDomain || emailDomain;\n\n  const phoneDigits = rawPhone.replace(/[^\\d+]/g, '').replace(/(?!^)\\+/g, '');\n  const normalizedPhone = phoneDigits\n    ? (phoneDigits.startsWith('+') ? phoneDigits : `+${phoneDigits}`)\n    : '';\n\n  const isValidEmail = EMAIL_RE.test(email) && !DISPOSABLE_DOMAINS.has(emailDomain);\n  const isDuplicate = seenEmails.has(email);\n\n  let leadTier = 'standard';\n  let rejectReason = '';\n\n  if (!isValidEmail) {\n    leadTier = 'invalid';\n    rejectReason = DISPOSABLE_DOMAINS.has(emailDomain)\n      ? 'disposable_email_domain'\n      : 'invalid_email_format';\n  } else if (isDuplicate) {\n    leadTier = 'invalid';\n    rejectReason = 'duplicate_in_batch';\n  } else if (budget >= 5000 || companySize >= 25 || urgency === 'immediate') {\n    leadTier = 'high_value';\n  }\n\n  if (email) seenEmails.add(email);\n\n  results.push({\n    json: {\n      email,\n      name,\n      company,\n      domain,\n      phone: normalizedPhone,\n      monthly_budget: budget,\n      company_size: companySize,\n      urgency,\n      source,\n      lead_tier: leadTier,\n      reject_reason: rejectReason,\n      received_at: new Date().toISOString(),\n    },\n  });\n}\n\nreturn results;"
+      },
+      "id": "b1f0a1c0-0004-4000-8000-000000000004",
+      "name": "Normalize & Deduplicate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 120]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.lead_tier }}",
+                    "rightValue": "high_value",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "High-Value"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.lead_tier }}",
+                    "rightValue": "standard",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Standard"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.lead_tier }}",
+                    "rightValue": "invalid",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Invalid"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unmatched"
+        }
+      },
+      "id": "b1f0a1c0-0005-4000-8000-000000000005",
+      "name": "Route by Lead Tier",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [480, 120]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $json.email }}",
+            "name": "={{ $json.name }}",
+            "company": "={{ $json.company }}",
+            "domain": "={{ $json.domain }}",
+            "phone": "={{ $json.phone }}",
+            "monthly_budget": "={{ $json.monthly_budget }}",
+            "company_size": "={{ $json.company_size }}",
+            "lead_tier": "={{ $json.lead_tier }}",
+            "source": "={{ $json.source }}",
+            "received_at": "={{ $json.received_at }}"
+          },
+          "matchingColumns": ["email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "b1f0a1c0-0006-4000-8000-000000000006",
+      "name": "Upsert High-Value Lead (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [760, -60],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_CHAT_ID",
+          "mode": "id"
+        },
+        "text": "={{ `🔥 *High-Value Lead*\\n*Name:* ${$json.name}\\n*Company:* ${$json.company} (${$json.domain})\\n*Email:* ${$json.email}\\n*Phone:* ${$json.phone || 'N/A'}\\n*Budget:* $${$json.monthly_budget}/mo | *Team:* ${$json.company_size}\\n*Source:* ${$json.source}` }}",
+        "otherOptions": {}
+      },
+      "id": "b1f0a1c0-0007-4000-8000-000000000007",
+      "name": "Notify High-Value Lead (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [1020, -60],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{ $json.email }}",
+            "name": "={{ $json.name }}",
+            "company": "={{ $json.company }}",
+            "domain": "={{ $json.domain }}",
+            "phone": "={{ $json.phone }}",
+            "monthly_budget": "={{ $json.monthly_budget }}",
+            "company_size": "={{ $json.company_size }}",
+            "lead_tier": "={{ $json.lead_tier }}",
+            "source": "={{ $json.source }}",
+            "received_at": "={{ $json.received_at }}"
+          },
+          "matchingColumns": ["email"],
+          "schema": []
+        },
+        "options": {}
+      },
+      "id": "b1f0a1c0-0008-4000-8000-000000000008",
+      "name": "Upsert Standard Lead (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [760, 140],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'accepted', lead_tier: $json.lead_tier || $('Normalize & Deduplicate').item.json.lead_tier, email: $json.email || $('Normalize & Deduplicate').item.json.email } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b1f0a1c0-0009-4000-8000-000000000009",
+      "name": "Respond 200 OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1300, 40]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'validation_error', message: $json.reject_reason ? `Lead rejected: ${$json.reject_reason}` : 'Missing required fields: email, name, company', lead_tier: $json.lead_tier || 'invalid' } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "b1f0a1c0-0010-4000-8000-000000000010",
+      "name": "Respond 400 Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [760, 340]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'upstream_error', message: 'Failed to persist or notify lead after retries.' } }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "b1f0a1c0-0011-4000-8000-000000000011",
+      "name": "Respond 502 Upstream Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1300, 240]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate Required Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Required Fields": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Deduplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Deduplicate": {
+      "main": [
+        [
+          {
+            "node": "Route by Lead Tier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Lead Tier": {
+      "main": [
+        [
+          {
+            "node": "Upsert High-Value Lead (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upsert Standard Lead (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert High-Value Lead (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Notify High-Value Lead (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify High-Value Lead (Slack)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Standard Lead (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

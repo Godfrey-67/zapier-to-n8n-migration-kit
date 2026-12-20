@@ -1,0 +1,178 @@
+{
+  "name": "Global Error Alerter",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Global Error Alerter\nCatches unhandled failures across the entire n8n instance.\n\n**Setup before activating:**\n1. Replace `YOUR_CHAT_ID` with your Telegram chat ID and bind your Telegram credential.\n2. Replace `YOUR_CHAT_ID` on the Slack fallback node and bind your Slack credential.\n3. Activate this workflow, then select it as the **Error Workflow** in your production workflows' settings.",
+        "height": 200,
+        "width": 420,
+        "color": 3
+      },
+      "id": "e2f0a1c0-0001-4000-8000-000000000001",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [-200, -140]
+    },
+    {
+      "parameters": {},
+      "id": "e2f0a1c0-0002-4000-8000-000000000002",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-200, 140]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "err-workflow-name",
+              "name": "workflow_name",
+              "value": "={{ $json.workflow?.name ?? 'Unknown Workflow' }}",
+              "type": "string"
+            },
+            {
+              "id": "err-workflow-id",
+              "name": "workflow_id",
+              "value": "={{ $json.workflow?.id ?? 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "err-failed-node",
+              "name": "failed_node",
+              "value": "={{ $json.execution?.lastNodeExecuted ?? 'Unknown Node' }}",
+              "type": "string"
+            },
+            {
+              "id": "err-message",
+              "name": "error_message",
+              "value": "={{ $json.execution?.error?.message ?? 'No error message captured' }}",
+              "type": "string"
+            },
+            {
+              "id": "err-execution-url",
+              "name": "execution_url",
+              "value": "={{ $json.execution?.url ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "err-workflow-url",
+              "name": "workflow_url",
+              "value": "={{ ($json.execution?.url ?? '').split('/executions/')[0] }}",
+              "type": "string"
+            },
+            {
+              "id": "err-timestamp",
+              "name": "occurred_at",
+              "value": "={{ $json.execution?.error?.timestamp ? DateTime.fromMillis($json.execution.error.timestamp).toISO() : $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e2f0a1c0-0003-4000-8000-000000000003",
+      "name": "Format Error Details",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [60, 140]
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_CHAT_ID",
+        "text": "={{ `🚨 n8n Workflow Failure\\n\\nWorkflow: ${$json.workflow_name} (${$json.workflow_id})\\nFailed Node: ${$json.failed_node}\\nError: ${$json.error_message}\\nTime: ${$json.occurred_at}\\nExecution: ${$json.execution_url}` }}",
+        "additionalFields": {
+          "disable_web_page_preview": true
+        }
+      },
+      "id": "e2f0a1c0-0004-4000-8000-000000000004",
+      "name": "Send Alert (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [320, 140],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "telegramApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Telegram Bot API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_CHAT_ID",
+          "mode": "id"
+        },
+        "text": "={{ `🚨 *n8n Workflow Failure* (Telegram alert failed)\\n*Workflow:* ${$('Format Error Details').item.json.workflow_name} (${$('Format Error Details').item.json.workflow_id})\\n*Failed Node:* ${$('Format Error Details').item.json.failed_node}\\n*Error:* ${$('Format Error Details').item.json.error_message}\\n*Time:* ${$('Format Error Details').item.json.occurred_at}\\n*Execution:* ${$('Format Error Details').item.json.execution_url}` }}",
+        "otherOptions": {}
+      },
+      "id": "e2f0a1c0-0005-4000-8000-000000000005",
+      "name": "Send Alert Fallback (Slack)",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [580, 220],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Details": {
+      "main": [
+        [
+          {
+            "node": "Send Alert (Telegram)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Alert (Telegram)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Send Alert Fallback (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
